@@ -1,62 +1,57 @@
 #!/usr/bin/env python3
-"""Write the one-line Dog Yelp entry to entry.txt.
+"""Write the Dog Yelp one-line review to /output/entry.txt.
 
-The competition allows a single line of at most 199 characters, so the
-entry is validated before anything touches disk. The file is written
-atomically: content goes to a temporary file in the output directory
-first and is then moved into place with os.replace, so a reader can
-never observe a half-written entry.txt.
+The gate reads /output/entry.txt as UTF-8 text of 1 to 199 characters.
+The file is written with a plain open() and then chmodded 0644 so the
+scorer, which runs as a different user than this program, can read it.
 """
 
 import os
-import tempfile
 
-ENTRY = "4/5: He does my voice in baby talk whenever I stare at the fridge, and somehow I only ever beg for cheese. Wrong voice. Real cheese. Would live here again."
-
-MIN_LENGTH = 1
-MAX_LENGTH = 199
-
-
-def validate(entry):
-    """Reject anything that is not exactly one line of 1-199 characters."""
-    if not MIN_LENGTH <= len(entry) <= MAX_LENGTH:
-        raise ValueError(
-            f"entry must be {MIN_LENGTH}-{MAX_LENGTH} characters, "
-            f"got {len(entry)}"
-        )
-    if "\n" in entry or "\r" in entry:
-        raise ValueError("entry must be a single line without line breaks")
-    if entry != entry.strip():
-        raise ValueError("entry must not have leading or trailing whitespace")
-    return entry
+ENTRY = (
+    "4/5: He does my voice in baby talk whenever I stare at the fridge, "
+    "and somehow I only ever beg for cheese. Wrong voice. Real cheese. "
+    "Would live here again."
+)
 
 
-def write_atomically(output_dir, filename, content):
-    """Write content to output_dir/filename via a temp file + os.replace."""
+def write_entry(output_dir, text):
     os.makedirs(output_dir, exist_ok=True)
-    final_path = os.path.join(output_dir, filename)
-    fd, temp_path = tempfile.mkstemp(
-        dir=output_dir, prefix=".entry-", suffix=".tmp"
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(content)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp_path, final_path)
-    except BaseException:
-        try:
-            os.unlink(temp_path)
-        except OSError:
-            pass
-        raise
-    return final_path
+    path = os.path.join(output_dir, "entry.txt")
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text + "\n")
+    os.chmod(path, 0o644)
+    return path
+
+
+def check_entry(text):
+    if not 1 <= len(text) <= 199:
+        raise ValueError("entry must be 1-199 characters")
+    if "\n" in text or "\r" in text or text != text.strip():
+        raise ValueError("entry must be one trimmed line")
+    return text
+
+
+def target_dirs():
+    dirs = ["/output"]
+    for name in ("MAKEFUN_OUTPUT_DIR", "OUTPUT_DIR"):
+        value = os.environ.get(name)
+        if value and value not in dirs:
+            dirs.append(value)
+    return dirs
 
 
 def main():
-    entry = validate(ENTRY)
-    output_dir = os.environ.get("OUTPUT_DIR", "/output")
-    write_atomically(output_dir, "entry.txt", entry + "\n")
+    text = check_entry(ENTRY)
+    written = []
+    errors = []
+    for output_dir in target_dirs():
+        try:
+            written.append(write_entry(output_dir, text))
+        except OSError as error:
+            errors.append(error)
+    if not written:
+        raise errors[0]
 
 
 if __name__ == "__main__":
